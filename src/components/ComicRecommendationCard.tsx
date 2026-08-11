@@ -8,6 +8,7 @@ import {
   Star,
 } from "lucide-react";
 import { useState } from "react";
+import { ComicCoverImage } from "@/components/ComicCoverImage";
 import { ComicRatingPicker } from "@/components/ComicRatingPicker";
 import { Button } from "@/components/ui/button";
 import {
@@ -137,21 +138,19 @@ export function ComicRecommendationCard({
 
               <div className="grid gap-0 md:grid-cols-[240px_1fr]">
                 <div className="relative aspect-[2/3] overflow-hidden bg-muted md:aspect-auto md:min-h-[360px]">
-                  {recommendation.coverUrl ? (
-                    <motion.img
-                      src={recommendation.coverUrl}
+                  <motion.div
+                    className="h-full w-full"
+                    initial={reduceMotion ? false : { scale: 1.06 }}
+                    animate={{ scale: 1 }}
+                    transition={{ duration: 0.55, ease: EASE_OUT_EXPO }}
+                  >
+                    <ComicCoverImage
+                      coverUrl={recommendation.coverUrl}
                       alt={`Capa de ${recommendation.title}`}
                       className="h-full w-full object-cover"
-                      loading="lazy"
-                      initial={reduceMotion ? false : { scale: 1.06 }}
-                      animate={{ scale: 1 }}
-                      transition={{ duration: 0.55, ease: EASE_OUT_EXPO }}
+                      fallbackClassName="min-h-[360px] px-6"
                     />
-                  ) : (
-                    <div className="flex h-full min-h-[360px] items-center justify-center px-6 text-center text-sm text-muted-foreground">
-                      Capa indisponível no GCD
-                    </div>
-                  )}
+                  </motion.div>
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-card/80 via-transparent to-transparent md:bg-gradient-to-r md:from-transparent md:to-card/40" />
                 </div>
 

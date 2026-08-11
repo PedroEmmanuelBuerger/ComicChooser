@@ -22,6 +22,39 @@ interface AppSettings {
 
 contextBridge.exposeInMainWorld("electronAPI", {
   getAppVersion: (): Promise<string> => ipcRenderer.invoke("app:get-version"),
+  getLogPath: (): Promise<string> => ipcRenderer.invoke("logs:get-path"),
+  appendLog: (entry: {
+    level: "debug" | "info" | "warn" | "error";
+    scope: string;
+    message: string;
+    details?: unknown;
+  }): Promise<string> => ipcRenderer.invoke("logs:append", entry),
+  gcdRequest: (input: {
+    requestId: string;
+    method: string;
+    path: string;
+    params?: Record<string, string | number | boolean | null | undefined>;
+    timeoutMs?: number;
+    baseURL?: string;
+  }): Promise<
+    | {
+        ok: true;
+        status: number;
+        statusText: string;
+        headers: Record<string, string>;
+        data: unknown;
+      }
+    | {
+        ok: false;
+        message: string;
+        code?: string;
+        statusCode?: number;
+        data?: unknown;
+        canceled?: boolean;
+      }
+  > => ipcRenderer.invoke("gcd:request", input),
+  cancelGcdRequest: (requestId: string): Promise<boolean> =>
+    ipcRenderer.invoke("gcd:cancel", requestId),
   getRecommendationHistory: (): Promise<HistoryItem[]> =>
     ipcRenderer.invoke("storage:get-history"),
   addRecommendationToHistory: (item: HistoryItem): Promise<HistoryItem[]> =>

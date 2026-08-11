@@ -1,4 +1,9 @@
-import axios, { AxiosError, type AxiosInstance } from "axios";
+import axios, {
+  AxiosError,
+  type AxiosAdapter,
+  type AxiosInstance,
+} from "axios";
+import { logError, logInfo } from "@/services/loggerService";
 import type {
   GcdIssue,
   GcdPaginatedResponse,
@@ -162,6 +167,63 @@ function mapStory(dto: GcdStoryDto): GcdStory {
   };
 }
 
+export function normalizeGcdCoverUrl(
+  raw: string | null | undefined,
+): string {
+  if (typeof raw !== "string") {
+    return "";
+  }
+
+  const trimmed = raw.trim();
+
+  if (trimmed.length === 0) {
+    return "";
+  }
+
+  const collapsed = trimmed.replace(/([^:]\/)\/+/g, "$1");
+
+  try {
+    const url = new URL(collapsed);
+
+    if (/^files[13]\.comics\.org$/i.test(url.hostname)) {
+      url.hostname = "files2.comics.org";
+    }
+
+    return url.toString();
+  } catch {
+    return collapsed.replace(
+      /^https?:\/\/files[13]\.comics\.org/i,
+      "https://files2.comics.org",
+    );
+  }
+}
+
+export function getGcdCoverUrlCandidates(
+  raw: string | null | undefined,
+): string[] {
+  const normalized = normalizeGcdCoverUrl(raw);
+
+  if (normalized.length === 0) {
+    return [];
+  }
+
+  const hosts = ["files2.comics.org", "files3.comics.org", "files1.comics.org"];
+  const candidates = new Set<string>([normalized]);
+
+  try {
+    const url = new URL(normalized);
+
+    for (const host of hosts) {
+      url.hostname = host;
+      candidates.add(url.toString());
+    }
+  } catch {
+    return [normalized];
+  }
+
+  return [...candidates];
+}
+
 function mapSeriesOverviewItem(
   dto: GcdSeriesOverviewItemDto,
 ): GcdSeriesOverviewItem {
@@ -171,7 +233,7 @@ function mapSeriesOverviewItem(
     number: dto.number,
     publicationDate: dto.publication_date,
     keyDate: dto.key_date,
-    coverUrl: dto.cover_url.trim(),
+    coverUrl: normalizeGcdCoverUrl(dto.cover_url),
     longestStory: dto.longest_story ? mapStory(dto.longest_story) : null,
   };
 }
@@ -244,7 +306,7 @@ function mapIssue(dto: GcdIssueDto): GcdIssue {
     indiciaPublisher: dto.indicia_publisher,
     notes: dto.notes,
     ageRating: dto.rating,
-    coverUrl: dto.cover,
+    coverUrl: normalizeGcdCoverUrl(dto.cover),
     seriesId: extractIdFromApiUrl(dto.series),
     seriesApiUrl: dto.series,
     storySet: dto.story_set.map(mapStory),
@@ -252,15 +314,195 @@ function mapIssue(dto: GcdIssueDto): GcdIssue {
   };
 }
 
+function hasElectronGcdProxy(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    Boolean(window.electronAPI?.gcdRequest) &&
+    Boolean(window.electronAPI?.cancelGcdRequest)
+  );
+}
+
+function createRequestId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+
+  return `gcd-${String(Date.now())}-${String(Math.random()).slice(2)}`;
+}
+
+function toProxyParams(
+  params: unknown,
+): Record<string, string | number | boolean | null | undefined> | undefined {
+  if (!params || typeof params !== "object") {
+    return undefined;
+  }
+
+  const result: Record<string, string | number | boolean | null | undefined> =
+    {};
+
+  for (const [key, rawValue] of Object.entries(params)) {
+    const value: unknown = rawValue;
+
+    if (
+      typeof value === "string" ||
+      typeof value === "number" ||
+      typeof value === "boolean" ||
+      value === null ||
+      value === undefined
+    ) {
+      result[key] = value;
+    }
+  }
+
+  return result;
+}
+
+const electronGcdAdapter: AxiosAdapter = async (config) => {
+  const api = window.electronAPI;
+
+  if (!api) {
+    throw new AxiosError(
+      "Electron GCD proxy unavailable.",
+      "ERR_NETWORK",
+      config,
+    );
+  }
+  const requestId = createRequestId();
+  const signal = config.signal;
+  const onAbort = (): void => {
+    void api.cancelGcdRequest(requestId);
+  };
+
+  if (signal?.aborted) {
+    throw new AxiosError("canceled", "ERR_CANCELED", config);
+  }
+
+  if (signal?.addEventListener) {
+    signal.addEventListener("abort", onAbort);
+  }
+
+  try {
+    const params = toProxyParams(config.params);
+    const result = await api.gcdRequest({
+      requestId,
+      method: (config.method ?? "GET").toUpperCase(),
+      path: config.url ?? "/",
+      baseURL: config.baseURL ?? resolveBaseUrl(),
+      timeoutMs:
+        typeof config.timeout === "number" ? config.timeout : DEFAULT_TIMEOUT_MS,
+      ...(params ? { params } : {}),
+    });
+
+    if (!result.ok) {
+      throw new AxiosError(
+        result.message,
+        result.canceled ? "ERR_CANCELED" : (result.code ?? "ERR_NETWORK"),
+        config,
+        undefined,
+        result.statusCode !== undefined
+          ? {
+              data: result.data,
+              status: result.statusCode,
+              statusText: result.message,
+              headers: {},
+              config,
+            }
+          : undefined,
+      );
+    }
+
+    if (result.status >= 400) {
+      throw new AxiosError(
+        `Request failed with status code ${String(result.status)}`,
+        AxiosError.ERR_BAD_RESPONSE,
+        config,
+        undefined,
+        {
+          data: result.data,
+          status: result.status,
+          statusText: result.statusText,
+          headers: result.headers,
+          config,
+        },
+      );
+    }
+
+    return {
+      data: result.data,
+      status: result.status,
+      statusText: result.statusText,
+      headers: result.headers,
+      config,
+      request: { requestId },
+    };
+  } finally {
+    if (signal?.removeEventListener) {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+};
+
 function createClient(): AxiosInstance {
-  return axios.create({
+  const useProxy = hasElectronGcdProxy();
+  const client = axios.create({
     baseURL: resolveBaseUrl(),
     timeout: DEFAULT_TIMEOUT_MS,
     headers: {
       Accept: "application/json",
-      "User-Agent": "ComicChooser/0.1 (desktop; local)",
     },
+    ...(useProxy ? { adapter: electronGcdAdapter } : {}),
   });
+
+  client.interceptors.request.use((config) => {
+    const method = (config.method ?? "get").toUpperCase();
+    const url = `${config.baseURL ?? ""}${config.url ?? ""}`;
+    const params: unknown = config.params ?? null;
+    logInfo("gcd", "Request", {
+      method,
+      url,
+      params,
+      via: useProxy ? "electron-proxy" : "direct",
+    });
+    return config;
+  });
+
+  client.interceptors.response.use(
+    (response) => {
+      logInfo("gcd", "Response", {
+        status: response.status,
+        url: response.config.url ?? null,
+        method: (response.config.method ?? "get").toUpperCase(),
+      });
+      return response;
+    },
+    (error: unknown) => {
+      if (error instanceof AxiosError) {
+        const data: unknown = error.response?.data ?? null;
+        logError("gcd", "Request failed", {
+          message: error.message,
+          code: error.code ?? null,
+          status: error.response?.status ?? null,
+          url: error.config?.url ?? null,
+          data,
+        });
+        return Promise.reject(error);
+      }
+
+      const normalized =
+        error instanceof Error ? error : new Error(String(error));
+      logError("gcd", "Request failed", {
+        name: normalized.name,
+        message: normalized.message,
+      });
+      return Promise.reject(normalized);
+    },
+  );
+
+  logInfo("gcd", "Client criado", {
+    baseURL: resolveBaseUrl(),
+    via: useProxy ? "electron-proxy" : "direct",
+  });
+  return client;
 }
 
 export const gcdClient = createClient();

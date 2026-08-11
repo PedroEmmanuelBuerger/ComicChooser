@@ -1,5 +1,6 @@
 import { motion, useReducedMotion } from "framer-motion";
 import { BookCheck, CheckCircle2, ThumbsDown } from "lucide-react";
+import { ComicCoverImage } from "@/components/ComicCoverImage";
 import { Button } from "@/components/ui/button";
 import { listItemVariants } from "@/lib/motion";
 import { getComicTypeLabel } from "@/types/comic-type";
@@ -43,14 +44,12 @@ export function HistoryCard({
       className="flex gap-4 overflow-hidden rounded-xl border border-border/70 bg-card/70 p-3 shadow-[0_16px_40px_-36px_rgba(0,0,0,0.9)]"
     >
       <div className="relative h-[132px] w-[88px] shrink-0 overflow-hidden rounded-lg bg-muted">
-        {item.coverUrl ? (
-          <img
-            src={item.coverUrl}
-            alt={`Capa de ${item.title}`}
-            className="h-full w-full object-cover"
-            loading="lazy"
-          />
-        ) : null}
+        <ComicCoverImage
+          coverUrl={item.coverUrl}
+          alt={`Capa de ${item.title}`}
+          className="h-full w-full object-cover"
+          fallbackClassName="h-full px-2 text-xs"
+        />
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col gap-2">

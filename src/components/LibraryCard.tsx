@@ -1,6 +1,7 @@
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Heart, Star, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { ComicCoverImage } from "@/components/ComicCoverImage";
 import { ComicRatingPicker } from "@/components/ComicRatingPicker";
 import { Button } from "@/components/ui/button";
 import { listItemVariants } from "@/lib/motion";
@@ -42,14 +43,12 @@ export function LibraryCard({
       className="flex gap-4 overflow-hidden rounded-xl border border-border/70 bg-card/70 p-3 shadow-[0_16px_40px_-36px_rgba(0,0,0,0.9)]"
     >
       <div className="relative h-[148px] w-[96px] shrink-0 overflow-hidden rounded-lg bg-muted">
-        {item.comic.coverUrl ? (
-          <img
-            src={item.comic.coverUrl}
-            alt={`Capa de ${item.comic.title}`}
-            className="h-full w-full object-cover"
-            loading="lazy"
-          />
-        ) : null}
+        <ComicCoverImage
+          coverUrl={item.comic.coverUrl}
+          alt={`Capa de ${item.comic.title}`}
+          className="h-full w-full object-cover"
+          fallbackClassName="h-full px-2 text-xs"
+        />
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col gap-3">

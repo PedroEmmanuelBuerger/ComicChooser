@@ -25,8 +25,45 @@ export interface UpsertBacklogResult {
   item: BacklogComic;
 }
 
+export interface LogEntryInput {
+  level: "debug" | "info" | "warn" | "error";
+  scope: string;
+  message: string;
+  details?: unknown;
+}
+
+export interface GcdProxyRequest {
+  requestId: string;
+  method: string;
+  path: string;
+  params?: Record<string, string | number | boolean | null | undefined>;
+  timeoutMs?: number;
+  baseURL?: string;
+}
+
+export type GcdProxyResult =
+  | {
+      ok: true;
+      status: number;
+      statusText: string;
+      headers: Record<string, string>;
+      data: unknown;
+    }
+  | {
+      ok: false;
+      message: string;
+      code?: string;
+      statusCode?: number;
+      data?: unknown;
+      canceled?: boolean;
+    };
+
 export interface ElectronAPI {
   getAppVersion: () => Promise<string>;
+  getLogPath: () => Promise<string>;
+  appendLog: (entry: LogEntryInput) => Promise<string>;
+  gcdRequest: (input: GcdProxyRequest) => Promise<GcdProxyResult>;
+  cancelGcdRequest: (requestId: string) => Promise<boolean>;
   getRecommendationHistory: () => Promise<HistoryItem[]>;
   addRecommendationToHistory: (item: HistoryItem) => Promise<HistoryItem[]>;
   getLibraryItems: () => Promise<LibraryItem[]>;

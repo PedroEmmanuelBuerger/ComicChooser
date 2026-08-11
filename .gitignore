@@ -3,6 +3,8 @@ dist/
 dist-electron/
 release/
 *.log
+logs/*
+!logs/.gitkeep
 .DS_Store
 Thumbs.db
 .env

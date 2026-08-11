@@ -9,6 +9,7 @@ import {
   GcdServiceError,
   searchSeries,
 } from "@/services/gcd";
+import { logError, logInfo } from "@/services/loggerService";
 import { RecommendationEngine } from "@/services/recommendation/RecommendationEngine";
 import type { ComicTypeId, ComicTypeOption } from "@/types/comic-type";
 import type { GcdIssue, GcdSeries } from "@/types/gcd";
@@ -347,93 +348,131 @@ async function findSingleRecommendation(
 export async function getRandomRecommendation(
   input: GetRecommendationInput,
 ): Promise<RecommendationResult> {
-  const softExclude = toIdSet(input.excludeIds);
-  const dislikedIds = toIdSet(input.dislikedIds);
-  const completedIds = toIdSet(input.completedIds);
-  const hardExclude = new Set<string>([
-    ...dislikedIds,
-    ...(input.excludeReadComics && !input.allowReadOverride
-      ? completedIds
-      : []),
-  ]);
+  logInfo("recommendation", "Iniciando recomendação", {
+    publisherId: input.publisher.id,
+    comicType: input.comicType.id,
+    genre: isSurpriseGenre(input.selectedGenre)
+      ? "surprise"
+      : input.selectedGenre.name,
+    considerPreferences: Boolean(input.considerPreferences),
+    excludeReadComics: Boolean(input.excludeReadComics),
+  });
 
-  const publisherIds = getPublisherGcdIds(input.publisher);
+  try {
+    const softExclude = toIdSet(input.excludeIds);
+    const dislikedIds = toIdSet(input.dislikedIds);
+    const completedIds = toIdSet(input.completedIds);
+    const hardExclude = new Set<string>([
+      ...dislikedIds,
+      ...(input.excludeReadComics && !input.allowReadOverride
+        ? completedIds
+        : []),
+    ]);
 
-  if (input.publisher.id !== "all" && publisherIds.length === 0) {
-    throw new RecommendationServiceError(
-      "Selected publisher is not mapped to GCD.",
-      { code: "MISSING_PUBLISHER" },
-    );
-  }
+    const publisherIds = getPublisherGcdIds(input.publisher);
 
-  const usePreferences =
-    Boolean(input.considerPreferences) &&
-    (input.tasteSignals?.length ?? 0) > 0;
-  const poolSize = usePreferences
-    ? Math.max(1, input.candidatePoolSize ?? PREFERENCE_POOL_SIZE)
-    : 1;
-
-  const pool: RecommendationResult[] = [];
-  let sawHardExcludedOnly = false;
-  let lastError: RecommendationServiceError | null = null;
-  const localExclude = new Set(softExclude);
-
-  for (let index = 0; index < poolSize; index += 1) {
-    const found = await findSingleRecommendation(
-      input,
-      localExclude,
-      hardExclude,
-    );
-
-    sawHardExcludedOnly = sawHardExcludedOnly || found.sawHardExcludedOnly;
-
-    if (found.lastError) {
-      lastError = found.lastError;
-    }
-
-    if (!found.result) {
-      break;
-    }
-
-    pool.push(found.result);
-    localExclude.add(found.result.id);
-  }
-
-  if (pool.length === 0) {
-    if (sawHardExcludedOnly && hardExclude.size > 0) {
+    if (input.publisher.id !== "all" && publisherIds.length === 0) {
       throw new RecommendationServiceError(
-        "You already marked all found titles as completed.",
-        { code: "ALL_COMPLETED" },
+        "Selected publisher is not mapped to GCD.",
+        { code: "MISSING_PUBLISHER" },
       );
     }
 
-    throw (
-      lastError ??
-      new RecommendationServiceError(
+    const usePreferences =
+      Boolean(input.considerPreferences) &&
+      (input.tasteSignals?.length ?? 0) > 0;
+    const poolSize = usePreferences
+      ? Math.max(1, input.candidatePoolSize ?? PREFERENCE_POOL_SIZE)
+      : 1;
+
+    const pool: RecommendationResult[] = [];
+    let sawHardExcludedOnly = false;
+    let lastError: RecommendationServiceError | null = null;
+    const localExclude = new Set(softExclude);
+
+    for (let index = 0; index < poolSize; index += 1) {
+      const found = await findSingleRecommendation(
+        input,
+        localExclude,
+        hardExclude,
+      );
+
+      sawHardExcludedOnly = sawHardExcludedOnly || found.sawHardExcludedOnly;
+
+      if (found.lastError) {
+        lastError = found.lastError;
+      }
+
+      if (!found.result) {
+        break;
+      }
+
+      pool.push(found.result);
+      localExclude.add(found.result.id);
+    }
+
+    if (pool.length === 0) {
+      if (sawHardExcludedOnly && hardExclude.size > 0) {
+        throw new RecommendationServiceError(
+          "You already marked all found titles as completed.",
+          { code: "ALL_COMPLETED" },
+        );
+      }
+
+      throw (
+        lastError ??
+        new RecommendationServiceError(
+          "Unable to find a recommendation with the selected filters.",
+          { code: "NO_RECOMMENDATION" },
+        )
+      );
+    }
+
+    if (!usePreferences || !input.tasteSignals) {
+      const result = pool[0] as RecommendationResult;
+      logInfo("recommendation", "Recomendação encontrada", {
+        id: result.id,
+        title: result.title,
+      });
+      return result;
+    }
+
+    const engine = new RecommendationEngine();
+    const profile = engine.buildTasteProfile(input.tasteSignals);
+    const selected = engine.selectCandidate(
+      pool.map((item) => ({
+        id: item.id,
+        title: item.title,
+        publisher: item.publisher,
+        publisherId: item.publisherId,
+        genres: item.genres.length > 0 ? item.genres : [item.genre],
+        type: item.type,
+        result: item,
+      })),
+      profile,
+    );
+
+    const result = selected?.result ?? pool[0];
+
+    if (!result) {
+      throw new RecommendationServiceError(
         "Unable to find a recommendation with the selected filters.",
         { code: "NO_RECOMMENDATION" },
-      )
-    );
+      );
+    }
+
+    logInfo("recommendation", "Recomendação encontrada", {
+      id: result.id,
+      title: result.title,
+      scored: Boolean(selected),
+    });
+    return result;
+  } catch (error) {
+    logError("recommendation", "Falha na recomendação", {
+      message: error instanceof Error ? error.message : String(error),
+      code:
+        error instanceof RecommendationServiceError ? error.code : undefined,
+    });
+    throw error;
   }
-
-  if (!usePreferences || !input.tasteSignals) {
-    return pool[0] as RecommendationResult;
-  }
-
-  const engine = new RecommendationEngine();
-  const profile = engine.buildTasteProfile(input.tasteSignals);
-  const selected = engine.selectCandidate(
-    pool.map((item) => ({
-      id: item.id,
-      title: item.title,
-      publisher: item.publisher,
-      publisherId: item.publisherId,
-      genres: item.genres.length > 0 ? item.genres : [item.genre],
-      type: item.type,
-      result: item,
-    })),
-    profile,
-  );
-
-  return selected?.result ?? (pool[0] as RecommendationResult);
 }

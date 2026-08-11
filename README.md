@@ -4,6 +4,8 @@ Aplicativo desktop Windows para descoberta, catalogação e recomendação de qu
 
 Fonte de dados: [Grand Comics Database (GCD)](https://www.comics.org/) via API pública `https://www.comics.org/api/`.
 
+As chamadas HTTP ao GCD passam pelo processo principal do Electron (proxy IPC), evitando CORS no renderer.
+
 Dados do usuário ficam apenas no dispositivo (`electron-store`). Sem autenticação e sem backend remoto.
 
 ## Stack
@@ -153,6 +155,16 @@ Variáveis:
 ```env
 VITE_GCD_BASE_URL=https://www.comics.org/api
 ```
+
+## Logs
+
+Em desenvolvimento, o arquivo de log fica em:
+
+```text
+ComicChooser/logs/comicchooser.log
+```
+
+Ele registra ciclo de vida do Electron, erros do renderer e chamadas HTTP ao GCD. Em build instalado, o arquivo vai para a pasta `userData` do app.
 
 ## Scripts
 
